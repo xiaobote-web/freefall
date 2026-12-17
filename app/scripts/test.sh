@@ -10,6 +10,12 @@
 # (for example: scripts/test.sh --filter ParserTests).
 set -eu
 cd "$(dirname "$0")/.."
+case "$(swift --version | head -1)" in
+  *"Swift version 5."*)
+    [ "$#" -eq 0 ] || { echo "Swift Testing filters require Swift 6" >&2; exit 2; }
+    echo "Swift 5.x lacks Swift Testing. Running the Ventura smoke tests only."
+    exec bash scripts/test-ventura.sh ;;
+esac
 CLT_FW=/Library/Developer/CommandLineTools/Library/Developer/Frameworks
 CLT_LIB=/Library/Developer/CommandLineTools/Library/Developer/usr/lib
 if [ -d "$CLT_FW/Testing.framework" ] && ! xcrun --show-sdk-platform-path >/dev/null 2>&1; then

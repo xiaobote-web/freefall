@@ -49,11 +49,23 @@ sign() {
   if [ -n "$SIGN_KC" ]; then codesign --keychain "$SIGN_KC" "$@"; else codesign "$@"; fi
 }
 
-echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
-swift build -c "$CONFIG" --product FreefallApp
-swift build -c "$CONFIG" --product FixtureApp
-swift build -c "$CONFIG" --product freefall-client
-BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+# SwiftPM in the Ventura Command Line Tools can fail to resolve PlatformPath.
+# Use the same bundling and signing steps for both build paths.
+SWIFT_VERSION=$(swift --version | awk '/Swift version/ {for (i=1;i<NF;i++) if ($i=="version") {print $(i+1); exit}}')
+case "$SWIFT_VERSION" in
+  5.8*|5.9*|5.10*)
+    BIN="$PWD/build/ventura/$CONFIG"
+    bash scripts/ventura.sh "$BIN" "$CONFIG"
+    ;;
+  ""|[0-4].*|5.*) echo "Swift 5.8 or newer is required" >&2; exit 1 ;;
+  *)
+    echo "==> swift build -c $CONFIG (FreefallApp, FixtureApp, freefall-client)"
+    swift build -c "$CONFIG" --product FreefallApp
+    swift build -c "$CONFIG" --product FixtureApp
+    swift build -c "$CONFIG" --product freefall-client
+    BIN="$(swift build -c "$CONFIG" --show-bin-path)"
+    ;;
+esac
 
 make_app() {
   name="$1"; exe="$2"; plist="$3"; ents="$4"; icon="${5:-}"
@@ -65,6 +77,7 @@ make_app() {
   if [ -n "$icon" ]; then
     cp "$icon" "$app/Contents/Resources/$(basename "$icon")"
   fi
+  cp ../LICENSE "$app/Contents/Resources/"
   printf 'APPL????' > "$app/Contents/PkgInfo"
   if [ -n "$SIGN_ID" ]; then
     sign --force --options runtime "$TIMESTAMP" --entitlements "$ents" --sign "$SIGN_ID" "$app"

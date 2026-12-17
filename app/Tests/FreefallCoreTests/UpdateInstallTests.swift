@@ -106,6 +106,24 @@ import Testing
 
     // MARK: swap and rollback
 
+    @Test func refusesANewerOSBeforeReplacingTheRunningApp() throws {
+        defer { cleanup() }
+        try Self.makeApp(at: running, version: "0.2.0", sig: "valid adhoc")
+        let image = try dmg(version: "0.3.0", sig: "valid adhoc")
+        let info = image.appendingPathComponent("Freefall.app/Contents/Info.plist")
+        var plist = try #require(NSDictionary(contentsOf: info) as? [String: Any])
+        plist["LSMinimumSystemVersion"] = "99.0"
+        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: info)
+        do {
+            _ = try installer().stage(dmg: image, runningApp: running, expectedVersion: "0.3.0", manifestTeamID: nil)
+            Issue.record("staged an incompatible update")
+        } catch let failure as UpdateInstall.Failure {
+            #expect(failure.message.contains("requires macOS 99.0"))
+        }
+        #expect(version(running) == "0.2.0")
+        #expect(!FileManager.default.fileExists(atPath: UpdateInstaller.stagedApp(next: running).path))
+    }
+
     @Test func swapThenRollback() throws {
         defer { cleanup() }
         try Self.makeApp(at: running, version: "0.2.0", sig: "valid adhoc")

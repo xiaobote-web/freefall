@@ -80,6 +80,15 @@ import Testing
         #expect(box.frames.isEmpty && !c.snapshotPending)
     }
 
+    @Test func aRegionChangeInvalidatesAnOutstandingSnapshotEvenAtTheSameSize() throws {
+        let (c, box) = try capturer(quiet: 1.5, answer: false)
+        c.quietTick()
+        c.regionSince += 1
+        box.pending?(try SecureFieldMaskTests.white())
+        drain(c)
+        #expect(box.asked == 1 && box.frames.isEmpty && !c.snapshotPending)
+    }
+
     @Test func theSnapshotGoesThroughTheSameMaskAndHolds() throws {
         let (c, box) = try capturer(quiet: 1.5)
         c.secureFields = { _ in .hold(.focusedUnknown) }

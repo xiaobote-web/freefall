@@ -23,13 +23,7 @@ public enum UpdateInstall {
     }
 
     /// Reads a bundle's signature. Tests inject a fake.
-    public protocol SignatureChecking {
-        /// `team`: when given, `valid` is true only if the signature also
-        /// chains to Apple as a Developer ID certificate of that team
-        /// (`developerIDRequirement`). A team ID read from a signature alone
-        /// proves nothing: any self-made certificate can carry one.
-        func signature(of bundle: URL, team: String?) -> Signature
-    }
+    public typealias SignatureChecking = UpdateSignatureChecking
 
     /// The designated requirement for "Developer ID Application, this team":
     /// Apple's anchor, the Developer ID leaf marker, and the team in the leaf.
@@ -106,11 +100,7 @@ public enum UpdateInstall {
 
     // MARK: - Disk images
 
-    public protocol DiskImageMounting {
-        /// Returns the image's disk device (/dev/diskN) when known, for detach.
-        func attach(_ dmg: URL, at mountPoint: URL) throws -> String?
-        func detach(_ mountPoint: URL, device: String?)
-    }
+    public typealias DiskImageMounting = UpdateDiskImageMounting
 
     /// hdiutil, read-only, not shown in Finder, nothing opened. Detaches by
     /// device, so an image whose volume is already unmounted is released too.
@@ -267,6 +257,26 @@ public final class UpdateInstaller {
     }
 
     func check(staged: URL, runningApp: URL, expectedVersion: String, manifestTeamID: String?) throws {
+        // A Ventura build must never replace itself with a Sonoma-only release.
+        if let plist = NSDictionary(contentsOf: staged.appendingPathComponent("Contents/Info.plist")) {
+            let byArch = plist["LSMinimumSystemVersionByArchitecture"] as? [String: Any]
+            #if arch(arm64)
+            let architecture = "arm64"
+            #else
+            let architecture = "x86_64"
+            #endif
+            for value in [plist["LSMinimumSystemVersion"], byArch?[architecture]].compactMap({ $0 }) {
+                guard let minimum = value as? String,
+                      minimum.range(of: #"^[0-9]{1,5}(\.[0-9]{1,5}){0,2}$"#, options: .regularExpression) != nil else {
+                    throw UpdateInstall.Failure("Invalid minimum macOS version. Your current copy was kept.")
+                }
+                let v = minimum.split(separator: ".").compactMap { Int($0) } + [0, 0]
+                let required = OperatingSystemVersion(majorVersion: v[0], minorVersion: v[1], patchVersion: v[2])
+                guard ProcessInfo.processInfo.isOperatingSystemAtLeast(required) else {
+                    throw UpdateInstall.Failure("This update requires macOS " + minimum + ". Your current copy was kept.")
+                }
+            }
+        }
         let new = Self.bundleInfo(staged), old = Self.bundleInfo(runningApp)
         guard let id = new.id, id == old.id else {
             throw UpdateInstall.Failure("The downloaded app is not Freefall (\(new.id ?? "no bundle id")), so it was not installed.")
@@ -401,4 +411,18 @@ public final class UpdateInstaller {
         try? fm.removeItem(at: updatesDir)
         try? fm.removeItem(at: Self.stagedApp(next: runningApp))
     }
+}
+
+public protocol UpdateSignatureChecking {
+    /// `team`: when given, `valid` is true only if the signature also
+    /// chains to Apple as a Developer ID certificate of that team
+    /// (`developerIDRequirement`). A team ID read from a signature alone
+    /// proves nothing: any self-made certificate can carry one.
+    func signature(of bundle: URL, team: String?) -> UpdateInstall.Signature
+}
+
+public protocol UpdateDiskImageMounting {
+    /// Returns the image's disk device (/dev/diskN) when known, for detach.
+    func attach(_ dmg: URL, at mountPoint: URL) throws -> String?
+    func detach(_ mountPoint: URL, device: String?)
 }

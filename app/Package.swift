@@ -1,10 +1,10 @@
-// swift-tools-version: 6.0
+// swift-tools-version: 5.8
 // Freefall macOS client. Builds with Command Line Tools only (no Xcode):
 //   swift build && swift test
 import Foundation
 import PackageDescription
 
-let v5: [SwiftSetting] = [.swiftLanguageMode(.v5)]
+let v5: [SwiftSetting] = []
 
 // With Command Line Tools only, swift-testing's Testing.framework lives outside
 // the default search path. Add it only when xcode-select points at Command Line
@@ -38,7 +38,7 @@ let testLink: [LinkerSetting] = hasCLTTesting ? [.unsafeFlags(["-F", cltFramewor
 
 let package = Package(
     name: "Freefall",
-    platforms: [.macOS(.v14)],
+    platforms: [.macOS("13.5")],
     products: [
         .library(name: "FreefallCore", targets: ["FreefallCore"]),
         .library(name: "FreefallClient", targets: ["FreefallClient"]),
@@ -49,10 +49,11 @@ let package = Package(
     targets: [
         // Pure Foundation: protocol, parser, mapping, event planning, kill switch.
         .target(name: "FreefallCore", swiftSettings: v5),
+        .target(name: "ProcessPath"),
         // macOS frameworks: capture, audio, executor, input tap, overlay, session.
         .target(
             name: "FreefallClient",
-            dependencies: ["FreefallCore"],
+            dependencies: ["FreefallCore", "ProcessPath"],
             swiftSettings: v5,
             linkerSettings: [
                 .linkedFramework("ScreenCaptureKit"),

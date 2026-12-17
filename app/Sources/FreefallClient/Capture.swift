@@ -428,7 +428,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
     /// Replaceable in tests.
     lazy var snapshot: (SCStreamConfiguration, @escaping (CVPixelBuffer?) -> Void) -> Void = { [weak self] cfg, done in
         guard let filter = self?.snapshotFilter else { return done(nil) }
-        SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: cfg) { sb, _ in done(sb?.imageBuffer) }
+        #if compiler(>=5.9)
+        if #available(macOS 14, *) {
+            SCScreenshotManager.captureSampleBuffer(contentFilter: filter, configuration: cfg) { sb, _ in done(sb?.imageBuffer) }
+            return
+        }
+        #endif
+        guard let queue = self?.queue else { return done(nil) }
+        VenturaSnapshot().start(filter, cfg, queue, done)
     }
 
     /// ScreenCaptureKit can stop calling back on a quiet display (a still
@@ -443,12 +450,14 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         let asked = clock.now()
         guard asked - lastCallback >= options.heartbeat, asked - lastSent >= options.heartbeat else { return }
         snapshotPending = true
+        let requestedRegion = regionSince, requestedFilter = snapshotFilter
         snapshot(configuration(for: display)) { [weak self] pb in
             guard let self else { return }
             self.queue.async {
                 self.snapshotPending = false
                 // A stream callback since speaks for the screen itself.
-                guard let pb, !self.stopped, self.lastCallback < asked else { return }
+                guard let pb, !self.stopped, self.lastCallback < asked,
+                      self.regionSince == requestedRegion, self.snapshotFilter === requestedFilter else { return }
                 // The pixels were taken after `asked`: that is the earliest they can date from.
                 self.process(pb, status: nil, displayTime: nil, captured: asked)
             }
@@ -604,5 +613,43 @@ public final class ScreenCapturer: NSObject, SCStreamOutput, SCStreamDelegate {
         guard let dest = CGImageDestinationCreateWithData(data, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
         CGImageDestinationAddImage(dest, cg, [kCGImageDestinationLossyCompressionQuality: quality] as CFDictionary)
         return CGImageDestinationFinalize(dest) ? data as Data : nil
+    }
+}
+
+/// Ventura predates SCScreenshotManager. A temporary stream uses exactly the
+/// same filter and crop as the primary stream. All state is on the capture
+/// queue. Deliver a complete frame once, or no pixels on failure or timeout.
+private final class VenturaSnapshot: NSObject, SCStreamOutput {
+    private var source: SCStream?
+    private var completion: ((CVPixelBuffer?) -> Void)?
+
+    func start(_ filter: SCContentFilter, _ config: SCStreamConfiguration,
+               _ queue: DispatchQueue, _ done: @escaping (CVPixelBuffer?) -> Void) {
+        let stream = SCStream(filter: filter, configuration: config, delegate: nil)
+        do { try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: queue) }
+        catch { done(nil); return }
+        source = stream
+        completion = done
+        stream.startCapture { [weak self] error in
+            if error != nil { queue.async { [weak self] in self?.finish(nil) } }
+        }
+        queue.asyncAfter(deadline: .now() + 2) { self.finish(nil) }
+    }
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard source === stream, type == .screen, sample.isValid,
+              let info = (CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                  as? [[SCStreamFrameInfo: Any]])?.first,
+              let raw = info[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete,
+              let buffer = sample.imageBuffer else { return }
+        finish(buffer)
+    }
+
+    private func finish(_ buffer: CVPixelBuffer?) {
+        guard let stream = source else { return }
+        source = nil
+        stream.stopCapture { _ in }
+        completion?(buffer)
+        completion = nil
     }
 }

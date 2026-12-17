@@ -1,3 +1,4 @@
+import ProcessPath
 import AppKit
 import ApplicationServices
 import Carbon
@@ -524,7 +525,7 @@ public final class SecureFieldMask: @unchecked Sendable {
             refresh()
             NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification,
                                                    object: nil, queue: .main) { _ in
-                MainActor.assumeIsolated { self.refresh() }
+                onAppKitMain { self.refresh() }
             }
         }
 
@@ -662,7 +663,7 @@ public final class SecureFieldMask: @unchecked Sendable {
 
     // The pages the probe could not see into, for `checkPage` by identity.
     private static let pagesLock = NSLock()
-    nonisolated(unsafe) private static var pages: [Int: AXUIElement] = [:]
+    private static var pages: [Int: AXUIElement] = [:]
 
     static func rememberPage(_ page: AXUIElement) {
         pagesLock.lock()
@@ -796,13 +797,13 @@ public final class SecureFieldMask: @unchecked Sendable {
     // MARK: - Electron apps and Chromium browsers
 
     private static let manualLock = NSLock()
-    nonisolated(unsafe) private static var manual = ManualLedger()
+    private static var manual = ManualLedger()
     /// Writes the flipped list in order, off the probe's lock.
     private static let saveQueue = DispatchQueue(label: "freefall.manual-accessibility-save")
     /// Where the flipped list is kept, so a crash or a forced quit cannot
     /// leave apps changed: set back at the next launch. Set by the app; nil
     /// (tests, tools) keeps the list in memory only.
-    nonisolated(unsafe) public static var manualStateFile: URL?
+    public static var manualStateFile: URL?
 
     /// What became of asking one process for the flag.
     enum FlagOutcome: Equatable {

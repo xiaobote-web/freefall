@@ -3,7 +3,7 @@
 #
 #   curl -fsSL https://walidboulanouar.github.io/freefall/install.sh | sh
 #
-# macOS 14+: downloads Freefall-macOS.dmg from the latest release of
+# macOS 13.5+ (subject to the release minimum): downloads Freefall-macOS.dmg from the latest release of
 # https://github.com/walidboulanouar/freefall, checks it against SHA256SUMS from the same release, copies
 # Freefall.app to /Applications (or ~/Applications when /Applications is not
 # writable), clears the download quarantine flag on that app only, and opens it.
@@ -93,10 +93,18 @@ download_checked() {
   verify "$TMP/$1" "$1"
 }
 
+# Compare all three components, padding absent minor and patch with zero.
+supports_macos() {
+  awk -v have="$1" -v need="$2" 'BEGIN {
+    if (have !~ /^[0-9]+([.][0-9]+)?([.][0-9]+)?$/ || need !~ /^[0-9]+([.][0-9]+)?([.][0-9]+)?$/) exit 1
+    split(have, h, /[.]/); split(need, n, /[.]/)
+    for (i=1; i<=3; i++) if (h[i]+0 != n[i]+0) exit (h[i]+0 < n[i]+0)
+  }'
+}
+
 install_macos() {
   ver=$(sw_vers -productVersion 2>/dev/null || echo 0)
-  major=${ver%%.*}
-  [ "$major" -ge 14 ] 2>/dev/null || fail "Freefall needs macOS 14 or newer (this Mac has $ver)."
+  supports_macos "$ver" 13.5 || fail "Freefall needs macOS 13.5 or newer (this Mac has $ver)."
   command -v hdiutil >/dev/null 2>&1 || fail "hdiutil not found"
 
   if [ -n "${FREEFALL_INSTALL_DIR:-}" ]; then
@@ -115,6 +123,16 @@ install_macos() {
   hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$MNT" "$TMP/$DMG_NAME" \
     || fail "could not open $DMG_NAME"
   [ -d "$MNT/Freefall.app" ] || fail "Freefall.app is not in $DMG_NAME"
+
+  # A verified upstream download may still require a newer OS. Check before
+  # touching the existing install, including architecture-specific overrides.
+  plist="$MNT/Freefall.app/Contents/Info.plist"
+  plutil -lint "$plist" >/dev/null || fail "Invalid Info.plist; nothing was installed"
+  for key in LSMinimumSystemVersion "LSMinimumSystemVersionByArchitecture.$(uname -m)"; do
+    if minimum=$(plutil -extract "$key" raw -o - "$plist" 2>/dev/null); then
+      supports_macos "$ver" "$minimum" || fail "This release needs macOS $minimum (this Mac has $ver); nothing was installed"
+    fi
+  done
 
   mkdir -p "$DEST" || fail "cannot create $DEST"
   [ -w "$DEST" ] || fail "cannot write to $DEST"

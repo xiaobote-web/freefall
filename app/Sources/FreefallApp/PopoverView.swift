@@ -26,15 +26,17 @@ struct PopoverView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
-            if let note = state.brainNote, state.status != .connected {
-                brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            if state.status == .connected {
-                sending.padding(.horizontal, 14).padding(.bottom, 10)
-            }
-            if let offer = state.modelOffer {
-                modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
+            Group {
+                header.padding(.horizontal, 14).padding(.top, 12).padding(.bottom, 10)
+                if let note = state.brainNote, state.status != .connected {
+                    brainProblem(note).padding(.horizontal, 14).padding(.bottom, 10)
+                }
+                if state.status == .connected {
+                    sending.padding(.horizontal, 14).padding(.bottom, 10)
+                }
+                if let offer = state.modelOffer {
+                    modelOffer(offer).padding(.horizontal, 14).padding(.bottom, 10)
+                }
             }
             askField.padding(.horizontal, 14)
             talkHint.padding(.horizontal, 14).padding(.top, 6)
@@ -49,7 +51,10 @@ struct PopoverView: View {
                 // Its natural height until the screen runs out; then only the
                 // answer, the steps and Recent scroll, and the controls stay.
                 ScrollView {
-                    activity.onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { activityHeight = $0 }
+                    activity.background(GeometryReader { size in
+                        Color.clear.onAppear { activityHeight = size.size.height }
+                            .onChange(of: size.size.height) { activityHeight = $0 }
+                    })
                 }
                 .frame(idealHeight: activityHeight, maxHeight: activityHeight)
                 .scrollBounceBehavior(.basedOnSize)

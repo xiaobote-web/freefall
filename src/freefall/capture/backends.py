@@ -3,6 +3,7 @@
 - ScreenCaptureKit (macOS 14+): SCScreenshotManager with an SCContentFilter
   that can exclude apps by bundle id. The GPU scales to the target size, so a
   5K display costs about the same as a 1280 px one.
+- Ventura: SCStream for filtered or explicit SCK requests, mss for auto.
 - mss: portable fallback (CGWindowListCreateImage on macOS). Scales on CPU.
 """
 
@@ -52,7 +53,12 @@ class SCKBackend:
     name = "screencapturekit"
 
     def __init__(self, exclude_bundle_ids: list[str] | None = None, shows_cursor: bool = True):
-        import ScreenCaptureKit  # noqa: F401  (import check)
+        import ScreenCaptureKit as SCK
+
+        manager = getattr(SCK, "SCScreenshotManager", None)
+        self._snapshot = getattr(manager, "captureImageWithFilter_configuration_completionHandler_", None)
+        if self._snapshot is None and not hasattr(SCK, "SCStream"):
+            raise CaptureError("no ScreenCaptureKit capture API is available")
 
         self.exclude = set(exclude_bundle_ids or [])
         self.shows_cursor = shows_cursor
@@ -102,9 +108,11 @@ class SCKBackend:
         cfg.setHeight_(h)
         cfg.setShowsCursor_(self.shows_cursor)
         cfg.setScalesToFit_(True)
-        image, error = _wait(
-            lambda hnd: SCK.SCScreenshotManager.captureImageWithFilter_configuration_completionHandler_(filt, cfg, hnd)
-        )
+        if self._snapshot is None:
+            from .ventura import capture
+
+            return capture(filt, cfg)
+        image, error = _wait(lambda hnd: self._snapshot(filt, cfg, hnd))
         if image is None:
             raise CaptureError(f"capture failed: {error}")
         return _cgimage_to_pil(image)
@@ -149,9 +157,15 @@ def make_backend(prefer: str = "auto", exclude_bundle_ids: list[str] | None = No
             prefer = "mss"
     if prefer in ("auto", "sck", "screencapturekit"):
         try:
-            return SCKBackend(exclude_bundle_ids)
-        except Exception as exc:  # pyobjc missing or macOS < 14
+            backend = SCKBackend(exclude_bundle_ids)
+            # Frequent unfiltered grabs need no temporary stream on Ventura.
+            if prefer != "auto" or exclude_bundle_ids or backend._snapshot is not None:
+                return backend
+        except Exception as exc:
             errors.append(f"sck: {exc}")
+    if exclude_bundle_ids:
+        detail = "; ".join(errors) or "mss captures the whole display"
+        raise CaptureError(f"--exclude-app requires filtered ScreenCaptureKit capture: {detail}")
     if prefer in ("auto", "mss"):
         try:
             return MSSBackend()

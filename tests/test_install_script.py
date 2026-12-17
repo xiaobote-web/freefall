@@ -237,3 +237,31 @@ def test_unrendered_template_refuses_to_guess_a_repo(tmp_path):
     env = {"PATH": os.environ.get("PATH", ""), "HOME": str(tmp_path), "FREEFALL_OS": "Linux"}
     r = subprocess.run(["sh", str(SCRIPT)], env=env, capture_output=True, text=True, timeout=30)
     assert r.returncode != 0 and "unrendered template" in r.stderr
+
+
+@pytest.mark.parametrize(
+    "minimum",
+    [
+        {"LSMinimumSystemVersion": "99.0"},
+        {
+            "LSMinimumSystemVersion": "13.5",
+            "LSMinimumSystemVersionByArchitecture": {os.uname().machine if IS_MAC else "arm64": "99.0"},
+        },
+    ],
+)
+def test_verified_but_incompatible_release_keeps_the_existing_app(tmp_path, mac_release, minimum):
+    src = tmp_path / "dmgroot"
+    info = src / "Freefall.app" / "Contents" / "Info.plist"
+    info.write_bytes(plistlib.dumps(plistlib.loads(info.read_bytes()) | minimum))
+    subprocess.run(
+        ["hdiutil", "create", "-quiet", "-srcfolder", str(src), "-format", "UDZO", "-ov", str(mac_release / DMG)],
+        check=True,
+        timeout=120,
+    )
+    write_sums(mac_release, {DMG: sha256(mac_release / DMG)})
+    dest = tmp_path / "Apps"
+    keep = dest / "Freefall.app" / "keep"
+    keep.mkdir(parents=True)
+    result = run(tmp_path, mac_release, dest)
+    assert result.returncode != 0 and "needs macOS 99.0" in result.stderr
+    assert keep.exists() and not mounted(tmp_path) and not leftovers(tmp_path)

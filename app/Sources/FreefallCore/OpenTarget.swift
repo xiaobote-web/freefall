@@ -18,6 +18,14 @@ public enum OpenTarget: Equatable, Sendable {
         case invalid = "open_invalid_url"
     }
 
+    private static func strictURL(_ text: String) -> URL? {
+        #if compiler(>=5.9)
+        if #available(macOS 14, *) { return URL(string: text, encodingInvalidCharacters: false) }
+        #endif
+        guard let url = URL(string: text), url.absoluteString == text else { return nil }
+        return url
+    }
+
     /// A refused scheme never falls through to an application lookup.
     public static func linkURL(_ name: String) throws -> URL? {
         let text = name.trimmingCharacters(in: .whitespaces)
@@ -27,7 +35,7 @@ public enum OpenTarget: Equatable, Sendable {
         guard text.count <= 200, !text.contains("\\"),
               let decoded = text.removingPercentEncoding,
               decoded.rangeOfCharacter(from: .controlCharacters) == nil,
-              let url = URL(string: text, encodingInvalidCharacters: false),
+              let url = strictURL(text),
               let parts = URLComponents(url: url, resolvingAgainstBaseURL: false),
               parts.user == nil, parts.password == nil else { throw LinkError.invalid }
         if scheme == "mailto" {
