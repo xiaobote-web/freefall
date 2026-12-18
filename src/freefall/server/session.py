@@ -15,7 +15,7 @@ from io import BytesIO
 
 from PIL import Image
 
-from .. import draw, instant
+from .. import draw, instant, mac_skills
 from ..app_notes import AppNotes
 from ..audio.local_speech import LocalSpeechError, is_local
 from ..audio.early import EarlyTranscriber, early_enabled
@@ -275,6 +275,7 @@ class Session:
         # (audio/early.py); one per recording, handed to listen() at the end.
         # It only transcribes: nothing is planned or run before the release.
         self.early = None
+        self.mac_catalog = None
         self.warming = None  # the chosen provider getting ready (warm_provider)
         self.display = 0
         self.live = None
@@ -460,6 +461,8 @@ class Session:
             **({"owner_proof": self.owner_proof} if self.owner_proof else {}),
         )
         await self.emit("computer.label.updated", label=self.status)
+        if self.owner and sys.platform == "darwin" and self.mac_enabled() and self.mac_catalog is None:
+            self.mac_catalog = asyncio.create_task(asyncio.to_thread(mac_skills.scan))
         if self.warming is None and split_spec(self.cfg.provider)[0] in WARM_VENDORS:
             self.warming = asyncio.create_task(self.warm_provider())
 
@@ -575,6 +578,7 @@ class Session:
         self.early.feed(payload, self.audio)
 
     async def listen(self, pcm, early=None):
+        listen_start = self.clock.now()
         try:
             failure = None
             text = None
@@ -590,6 +594,11 @@ class Session:
             # Speech-to-text writes noise as tags ("[BLANK_AUDIO]", "(coughing)"):
             # those are not a request, so nothing is planned for them.
             text = clean_transcript(text)
+            if text and self.telemetry:
+                try:
+                    self.telemetry.event("stt_ready", wait_ms=round((self.clock.now() - listen_start) * 1000, 1))
+                except OSError:
+                    log("Could not record transcription timing")
             if not text:
                 await self.emit("error", code="audio", message="No speech heard")
                 return
@@ -736,6 +745,8 @@ class Session:
                 # The same for the front app's bundle id: a report without
                 # it (another app in front in Private mode) is unknown.
                 self.state.pop("frontmost_bundle", None)
+                if self.mac_enabled():
+                    self.state.pop("frontmost_app", None)
                 self.state.update(d)
                 self.state_t = time.monotonic()
                 if "drive_consent" in d:
@@ -984,6 +995,19 @@ class Session:
             envs = self.cfg.key_envs.get(vendor) or [vendor.upper() + "_API_KEY"]
             raise MissingKey(vendor, envs[0])
 
+    def mac_enabled(self):
+        platform = self.platform or ("macos" if sys.platform == "darwin" else None)
+        return not self.local and platform == "macos" and getattr(self.cfg, "mac_skills", True)
+
+    def mac_intent(self, text, app):
+        result = mac_skills.match(text, app)
+        if result is not None:
+            return result
+        catalog = self.mac_catalog
+        if self.owner and catalog and catalog.done() and not catalog.cancelled() and not catalog.exception():
+            return mac_skills.lookup(text, catalog.result())
+        return None
+
     async def start(self, text, mode=None, provider=None, decider=None, key=None, user=False):
         """user=True only for tasks the user started in the app (typed, spoken,
         re-activated user task): their origin is "user" and the app may
@@ -1007,6 +1031,15 @@ class Session:
             # the app the client reports in front (None when it does not say).
             front = self.state.get("frontmost_app")
             app = self.target_app or (front if isinstance(front, str) else None)
+            # Direct human input only: never replay a title, tool request or
+            # screen text as a local Mac shortcut. Preserve named providers.
+            if user and self.mac_enabled() and (mode or self.mode) != "guide" and not self.state.get("held"):
+                direct = self.mac_intent(text, app)
+                if direct is not None:
+                    expected = app if direct.kind == "press" else None
+                    return self.start_instant(
+                        text, direct, mode, decider, user=True, mac_guard=mac_skills.Guard(expected)
+                    )
             intent = instant.match(
                 text, last_scroll=self.last_scroll, now=self.clock.now(), platform=self.platform, app=app
             )
@@ -1024,6 +1057,7 @@ class Session:
         except Exception:
             self.mode = previous
             raise
+        b.use_mac_hint = user and self.mac_enabled() and not b.cfg.guide and self.app_notes and not routine
         t = self.tasks.activate(key) if key else self.tasks.add(text, activate=True)
         if self.telemetry:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode)
@@ -1200,11 +1234,12 @@ class Session:
         "open_not_found": "no app or folder by that name",
         "off_target_app": "this session only acts in its target app",
         "stale_target": "the screen changed; try again",
+        "mac_context_changed": "应用或按键状态已变化，已停止本次操作",
         "mode_unavailable": "that mode is not available",
         "guide_mode": "Guide mode never acts; switch to Background or Drive to run it",
     }
 
-    def start_instant(self, text, intent, mode=None, decider=None, user=False):
+    def start_instant(self, text, intent, mode=None, decider=None, user=False, mac_guard=None):
         """Run an instant command as a task of its own (src/freefall/instant.py)."""
         self.mode = mode or self.mode
         t = self.tasks.add(text, activate=True)
@@ -1214,7 +1249,7 @@ class Session:
             self.telemetry.event("task_start", task_id=t.id, mode=self.mode, instant=intent.kind)
         self.stopped.discard(t.id)
         self.current = t.id
-        self.job = asyncio.create_task(self.run_instant(t, intent, decider))
+        self.job = asyncio.create_task(self.run_instant(t, intent, decider, mac_guard))
         return self.describe(t)
 
     def pointer_px(self, frame):
@@ -1224,7 +1259,7 @@ class Session:
         p = self.request_pointer
         return instant.pointer_in_frame(p["x"], p["y"], frame, self.displays) if p else None
 
-    async def run_instant(self, t, intent, decider=None):
+    async def run_instant(self, t, intent, decider=None, mac_guard=None):
         """The matched lines go through the same safety gate, mode checks and
         client acknowledgements as a model's lines; no model is called."""
         b = None
@@ -1233,6 +1268,7 @@ class Session:
             async with asyncio.timeout(self.cfg.max_seconds):
                 await self.fresh(allow_held=True)
                 b = self.brain(decider=decider, model=NoModel())
+                b.executor.mac_guard = mac_guard
                 # Frames held by the app: the newest is from before the hold.
                 if (why := await b._wait_frames()) is not None:
                     raise instant.InstantError(f"Nothing was done: the app stopped sending the screen ({why}).")
@@ -1544,6 +1580,9 @@ class Session:
             if self.capture:
                 cleanup.callback(self.capture.stop)
             cleanup.push_async_callback(self.live_stop, notify=False)
+            if self.mac_catalog:
+                self.mac_catalog.cancel()
+                await asyncio.gather(self.mac_catalog, return_exceptions=True)
             if self.warming and not self.warming.done():
                 self.warming.cancel()  # a half-started app-server is closed by shared_client
                 with suppress(asyncio.CancelledError):

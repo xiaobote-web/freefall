@@ -20,6 +20,10 @@
 
 Freefall is a voice and screen agent for macOS that works with any model: OpenAI, Anthropic, Google Gemini, OpenRouter or a model running on your own machine. It streams your screen and your voice, starts acting while you are still talking, and hands quick judgments to a fast decision model so the big model only plans.
 
+## Mac 中文操作技能
+
+这个分支自带[中文操作技能和测试说明](docs/mac-skills.md)。使用本分支源码构建后，可直接说“新建标签页”“前往文件夹”“全局搜索”等指令。下方上游安装包不包含这次改动。
+
 ## Install
 
 ### Ventura 13.5 on Apple silicon

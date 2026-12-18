@@ -7,7 +7,7 @@ from contextlib import suppress
 from io import BytesIO
 
 from PIL import Image
-from .. import draw
+from .. import draw, mac_skills
 from ..act.quartz import DryRunBackend
 from ..act.executor import Executor, ExecResult
 from ..brain.loop import STOPPED_BEFORE_SEND, Brain
@@ -176,6 +176,7 @@ class WireGate(SafetyGate):
             else (verdict.reason if verdict.reason.startswith("the focused element") else "")
         )
         what = f"{cmd.raw} ({target})" if target else describe_command(cmd)
+        began = s.clock.now() if getattr(s, "telemetry", None) else None
         approved = await s.request(
             key,
             "confirm.request",
@@ -185,6 +186,9 @@ class WireGate(SafetyGate):
             summary=what + (" (held: " + ", ".join(sorted(self.held)) + ")" if self.held else ""),
             countdown_s=60,
         )
+        if began is not None:
+            with suppress(OSError):
+                s.telemetry.event("confirm_wait", wait_ms=round((s.clock.now() - began) * 1000, 1))
         await s.label("Working")
         return approved is True
 
@@ -251,6 +255,7 @@ class WireSink(Executor):
         self.s = session
         # Set when a scripted planner drives this sink: its lines never leave dry-run.
         self.scripted = scripted
+        self.mac_guard = None
         self.clipboard_said = False
         # The brain's stop check (SessionBrain sets it): asked again after the
         # last await before a line is posted.
@@ -313,6 +318,11 @@ class WireSink(Executor):
             # A hold can arrive during the gate, confirmation or label. Even
             # after recovery this line still belongs to its pre-hold frame.
             return ExecResult(cmd, error=s.held_message())
+        # An app shortcut selected before waiting for a frame or risk
+        # assessment must not be posted after a reported focus change.
+        if self.mac_guard is not None and cmd.verb != "release":
+            if not self.mac_guard.accepts(s.target_app, s.state):
+                return ExecResult(cmd, error="mac_context_changed")
         s.sent_cmd_id = s.cmd_id
         reply = await s.request(s.cmd_id, "computer.commands", 30, cmds=[item])
         if not reply or reply.get("ok") is not True:
@@ -617,8 +627,24 @@ class SessionBrain(Brain):
                 await self.report(t)
                 t.extra["reported"] = (t.app_response_t, t.feedback_t)
 
+    use_mac_hint = False
+
     async def _turn(self, turn):
-        result = await super()._turn(turn)
+        hint = None
+        if turn == 1 and self.use_mac_hint:
+            app = self.notes_app()
+            hint = mac_skills.hint(self.task, app)
+            if hint and self.app_notes and self.app_notes.for_app(app):
+                hint = None  # user notes take precedence
+        if hint:
+            self.hints.append(hint)
+            self.private_hints.append(hint)
+        try:
+            result = await super()._turn(turn)
+        finally:
+            if hint:
+                self.hints.remove(hint)
+                self.private_hints.remove(hint)
         await self.report_updates()
         return result
 
