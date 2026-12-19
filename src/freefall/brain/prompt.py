@@ -288,6 +288,12 @@ def system_prompt(
         prompt = prompt.replace(DRAW_SECTION, "")
     if space == "norm1000":
         prompt = prompt.replace("coordinates are pixels in the attached screenshot, origin top-left", GRID_NOTE)
+        if app_client and platform == "macos" and not guide:
+            prompt += (
+                "\nFor tiny buttons or adjacent list rows, prefer an exact listed element. Otherwise first "
+                "inspect a tight region including neighboring rows (X Y W H on the full grid), then stop. "
+                "Check the row label and icon in the zoom before acting. If ambiguous, ask instead of guessing.\n"
+            )
         if guide:
             prompt = prompt.replace("radius R around X Y", "radius R (on the grid) around X Y")
     seen = DRAW_VISIBLE_NOTE if draw and draw_visible else ""

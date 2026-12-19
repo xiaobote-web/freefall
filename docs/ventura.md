@@ -28,3 +28,11 @@ The direct Swift 5.x build uses the selected Command Line Tools without changing
 ## Manual verification before live use
 
 Start with the Demo model. The bundled self-test uses generated frames. Check a real display in Dry-run mode with a non-sensitive test window, then test Private mode, screen changes, microphone capture, stop shortcuts and the selected provider. These checks require explicit local permissions or an account. Offline tests do not establish live capture or provider behavior. A locally signed build has no Apple notarization.
+
+## Small controls and adjacent list rows in Build 6
+
+When possible, share one app so Freefall can use its numbered accessibility controls. For a dense list, name the row and control. For example, “先放大列表，确认第二行名称，再单击这一行右侧的星标。看不清就停下。”
+
+On macOS, planners using the 0–1000 grid can request a single region with inspect X Y W H. On the next turn, zoomclick X Y uses a local 0–1000 grid across that crop. A model can still choose an ordinary full-frame click. Zooming can cost another model turn and enlarges existing pixels only.
+
+Freefall maps the zoom point to the full screenshot before risk assessment. Only a normal single left click goes to the client. The rest of the zoom-click reply is ignored, including after a rejected zoom click. Guide never enables zoom clicks. A changed display mapping requires a new observation. The server checks surrounding pixels for changes, including nearby row text when available. Identical rows and changes after the last frame can still lead to a miss.

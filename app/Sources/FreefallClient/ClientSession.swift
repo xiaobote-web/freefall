@@ -897,6 +897,14 @@ public final class ClientSession {
         }
     }
 
+    // A queued click may outlive its frame or a Private capture may move.
+    // Only unsequenced commands can use the latest mapping as a fallback.
+    static func pointerMapping(_ seq: UInt32?, frames: [UInt32: Mapping], latest: Mapping?) -> Mapping? {
+        guard let seq else { return latest }
+        guard let original = frames[seq], original == latest else { return nil }
+        return original
+    }
+
     /// The gate is deciding a line that acts at a point: fly the Drop there
     /// now, so the user sees where it will act before the decision lands.
     /// Feedback only: nothing is posted until the line itself arrives, and
@@ -905,7 +913,7 @@ public final class ClientSession {
     /// (`BuddyModel.cancelPreview`).
     func preview(_ s: SafetyEvent) {
         guard !takeoverPending, !stopped, config.flyToTargets, let o = overlay,
-              let p = Self.previewPoint(s, mapping: s.frame_seq.flatMap { frames[$0] } ?? latest) else { return }
+              let p = Self.previewPoint(s, mapping: Self.pointerMapping(s.frame_seq, frames: frames, latest: latest)) else { return }
         o.model.preview(to: p)
     }
 
@@ -1152,7 +1160,9 @@ public final class ClientSession {
         // own frame: a screen that changed since is not a reason to fail it
         // (public #938).
         let readsItsFrame: Bool = { if case .inspect = command { return true } else { return false } }()
-        if !readsItsFrame, let pt = command.point, history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
+        if !readsItsFrame, let pt = command.point,
+           (!command.isShow && Self.pointerMapping(cmd.frame_seq, frames: frames, latest: latest) == nil)
+            || history.isStale(seq: cmd.frame_seq, now: clock.now(), point: pt) {
             finish(cmd, ExecOutcome(ok: false, error: "stale_target", via: "none"))
             return
         }

@@ -102,3 +102,77 @@ let pixels = ctx.data!.assumingMemoryBound(to: UInt8.self)
 print("masked and unmasked luma", pixels[20 * 160 + 60], pixels[20 * 160 + 110])
 precondition(pixels[20 * 160 + 60] < 10 && pixels[20 * 160 + 110] > 240)
 print("PASS: Retina mapping, stale snapshots, permission holds and password masking")
+
+// Language changes persist independently of the model, consent and speech.
+func checkInterfaceLanguages() {
+    let suite = "ai.freefall.test." + UUID().uuidString
+    let store = UserDefaults(suiteName: suite)!
+    defer { store.removePersistentDomain(forName: suite) }
+    store.set("unchanged", forKey: "model")
+    store.set("zh", forKey: "voiceLanguage")
+    let settings = InterfaceSettings(defaults: store)
+    precondition(settings.language == .simplified)
+    let expected: [InterfaceLanguage: String] = [.simplified: "设置", .traditional: "設置", .english: "Settings", .japanese: "設定"]
+    for language in InterfaceLanguage.allCases {
+        settings.language = language
+        precondition(InterfaceSettings(defaults: store).language == language)
+        precondition(language.text("Settings") == expected[language])
+        precondition(language.text("Cancel") != language.text("Now"))
+        for key in InterfaceLanguage.translations.keys {
+            let localized = language.text(key)
+            precondition(!localized.isEmpty)
+            precondition(key.components(separatedBy: "%@").count == localized.components(separatedBy: "%@").count)
+        }
+    }
+    precondition(store.string(forKey: "model") == "unchanged" && store.string(forKey: "voiceLanguage") == "zh")
+    print("PASS: four interface languages, persistence and format placeholders")
+}
+checkInterfaceLanguages()
+
+// A DeepSeek key pasted into the OpenAI slot is never handed to OpenAI.
+func checkMisplacedKeys() {
+    let same = ["DEEPSEEK_API_KEY": "sk-same", "OPENAI_API_KEY": "sk-same"]
+    let ds = BrainLaunch.withoutMisplacedKeys(same, provider: "DeepSeek")
+    precondition(ds["OPENAI_API_KEY"] == nil && ds["DEEPSEEK_API_KEY"] == "sk-same")
+    let distinct = ["DEEPSEEK_API_KEY": "sk-ds", "OPENAI_API_KEY": "sk-openai"]
+    precondition(BrainLaunch.withoutMisplacedKeys(distinct, provider: "DeepSeek") == distinct)
+    precondition(BrainLaunch.withoutMisplacedKeys(same, provider: "OpenAI") == same)
+    precondition(BrainLaunch.withoutMisplacedKeys(["OPENAI_API_KEY": "sk-openai"], provider: "Gemini")
+        == ["OPENAI_API_KEY": "sk-openai"])
+    print("PASS: misplaced DeepSeek key in the OpenAI slot is not sent to OpenAI")
+}
+checkMisplacedKeys()
+
+// Test the event coordinates without posting a single HID event.
+func checkClickMapping() {
+    var count = 0
+    for display in [
+        DisplayGeometry(id: 1, x: 0, y: 0, widthPt: 1440, heightPt: 900, scale: 2),
+        DisplayGeometry(id: 2, x: -1440, y: -120, widthPt: 1440, heightPt: 900, scale: 1),
+        DisplayGeometry(id: 1, x: 153, y: 91, widthPt: 607, heightPt: 395, scale: 2)
+    ] {
+        let (w, h) = Mapping.frameSize(widthPt: display.widthPt, heightPt: display.heightPt, scale: display.scale)
+        let m = Mapping(shotW: w, shotH: h, display: display)
+        var moved = m
+        moved.display.x += 1
+        precondition(ClientSession.pointerMapping(1, frames: [1: m], latest: m) == m)
+        precondition(ClientSession.pointerMapping(1, frames: [1: m], latest: moved) == nil)
+        precondition(ClientSession.pointerMapping(1, frames: [2: m], latest: m) == nil)
+        precondition(ClientSession.pointerMapping(nil, frames: [:], latest: m) == m)
+        let poster = RecordingPoster()
+        let executor = Executor(mode: .dryRun, poster: poster)
+        for x in [0, 1, w / 4, w / 2, w - 2, w - 1] {
+            for y in [0, 1, h / 4, h / 2, h - 2, h - 1] {
+                poster.clear()
+                let result = executor.execute(.click(x: x, y: y, button: .left, count: 1), mapping: m)
+                let downs = poster.log.map { $0.0 }.filter { $0.kind == .mouseDown }
+                precondition(result.ok && downs.count == 1)
+                let shot = m.toShot(downs[0].x!, downs[0].y!)
+                precondition(shot?.x == x && shot?.y == y)
+                count += 1
+            }
+        }
+    }
+    print("PASS: \(count) simulated clicks, missing frames and shifted capture origins")
+}
+checkClickMapping()

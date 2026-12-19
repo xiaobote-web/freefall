@@ -7,6 +7,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, Mock, patch
 
+import pytest
+
+from brain_host import as_brain_host
 from freefall import instant, mac_skills as mac
 from freefall.commands import Command, parse_line
 from freefall.config import Config
@@ -66,6 +69,30 @@ class MacRules(unittest.TestCase):
             for task in ("打开应用 One", "打开应用 Tw", "打开应用 Two 并发消息", "打开应用 /tmp/Two", "打开 Two"):
                 self.assertIsNone(mac.lookup(task, names))
 
+    def test_installed_app_aliases_open_the_right_bundle(self):
+        cases = {
+            "打开微信": "WeChat", "打开QQ": "QQ", "打开WPS": "wpsoffice", "打开WPS Office": "wpsoffice",
+            "打开WPS应用": "wpsoffice", "打开ChatGPT": "ChatGPT", "打开IINA": "IINA", "打开Keka": "Keka",
+            "打开腾讯会议": "TencentMeeting", "打开JetBrains Gateway": "JetBrains Gateway",
+            "打开OpenCode": "OpenCode", "打开CC Switch": "CC Switch", "打开Tailscale": "Tailscale",
+            "打开文本编辑": "TextEdit", "打开计算器": "Calculator", "打开活动监视器": "Activity Monitor",
+            "打开磁盘工具": "Disk Utility", "打开系统设置": "System Settings", "打开照片": "Photos",
+            "打开提醒事项": "Reminders", "打开QuickTime": "QuickTime Player", "打开无边记": "Freeform",
+            "请帮我把樱花云打开。": "樱花云",
+        }
+        for text, bundle in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(mac.match(text, None).text, bundle)
+        self.assertEqual(mac.match("科学计算器", "计算器").keys, ("cmd", "2"))
+        self.assertEqual(mac.match("打开开发者工具", "Google Chrome").keys, ("cmd", "option", "i"))
+        self.assertEqual(mac.match("显示任务队列", "Keka").keys, ("cmd", "0"))
+        self.assertEqual(mac.match("保存当前帧截图", "IINA").keys, ("cmd", "s"))
+        self.assertEqual(mac.match("开始语音聊天", "ChatGPT").keys, ("control", "shift", "v"))
+        self.assertEqual(mac.match("新建文件夹", "访达").keys, ("cmd", "shift", "n"))
+        self.assertEqual(mac.match("回复全部", "邮件").keys, ("cmd", "shift", "r"))
+        self.assertIsNotNone(mac.hint("帮我把视频快进一下", "IINA"))
+        self.assertIsNotNone(mac.hint("写一份文档总结", "wpsoffice"))
+
     def test_guidance_is_scoped_and_static(self):
         self.assertIn("cmd+p", mac.hint("找项目里的文件 SECRET", "Visual Studio Code"))
         self.assertNotIn("SECRET", mac.hint("找项目里的文件 SECRET", "Visual Studio Code"))
@@ -91,6 +118,9 @@ class Client:
 
 class MacSession(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
+        self.host = pytest.MonkeyPatch()
+        self.addCleanup(self.host.undo)
+        as_brain_host(self.host, "macos")
         self.ws = Client()
         self.s = self.ws.session = Session(Config(decider="local", provider="openai:test"), ws=self.ws)
         self.s.platform = "macos"

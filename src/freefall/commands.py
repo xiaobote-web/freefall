@@ -642,6 +642,8 @@ class LineParser:
     prose: list[str] = field(default_factory=list)
     space: str = PIXELS
     elements: Any = None  # the element table shown to the model this turn
+    zoom_box: tuple[int, int, int, int] | None = None  # frame pixels, exclusive right/bottom
+    zoom_finished: bool = False
 
     def __post_init__(self) -> None:
         if self.space not in COORDINATE_SPACES:
@@ -664,6 +666,8 @@ class LineParser:
         return self._line(line) if line.strip() else []
 
     def _line(self, line: str) -> list[Parsed]:
+        if self.zoom_finished:
+            return []  # re-observe even after a rejected precision click
         stripped = line.strip()
         if stripped.startswith("```"):
             self.in_fence = not self.in_fence
@@ -672,6 +676,24 @@ class LineParser:
             if not rest or re.fullmatch(r"[A-Za-z0-9_-]+", rest) and rest.lower() not in VERBS:
                 return []
             line = rest
+        if re.match(r"zoomclick\b", _clean(line), re.I):
+            self.zoom_finished = True
+            match = re.fullmatch(r"zoomclick\s+([0-9]{1,4})\s+([0-9]{1,4})", _clean(line), re.I)
+            if self.space != NORM1000 or self.count or not self.zoom_box or not match:
+                return [Rejected(line, "zoomclick needs one current zoom and must be the only command", self.count)]
+            left, top, right, bottom = self.zoom_box
+            u, v = map(int, match.groups())
+            if u > GRID or v > GRID or not (0 <= left < right <= self.width and 0 <= top < bottom <= self.height):
+                return [Rejected(line, "zoomclick outside the grid or frame", self.count)]
+            # Convert before planning, risk assessment and dispatch. Only an
+            # ordinary left click can reach the gate and client.
+            x = left + min(right - left - 1, u * (right - left) // GRID)
+            y = top + min(bottom - top - 1, v * (bottom - top) // GRID)
+            p = parse_line(f"click {x} {y} left", width=self.width, height=self.height, index=self.count)
+            if isinstance(p, Command):
+                p.source = f"zoomclick {u} {v}"
+            self.count += 1
+            return [p]
         if self.space == NORM1000:
             # Validate on the grid (0..1000 inclusive), then convert.
             p = parse_line(line, width=GRID + 1, height=GRID + 1, index=self.count, elements=self.elements)

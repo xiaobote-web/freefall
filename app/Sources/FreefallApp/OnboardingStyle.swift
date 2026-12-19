@@ -183,7 +183,7 @@ struct OBChoiceCard: View {
                     Text(title).font(.system(.title3, weight: .semibold)).foregroundStyle(OB.ink)
                     Spacer(minLength: 4)
                     if selected {
-                        Label("Selected", systemImage: "checkmark.circle.fill")
+                        Label(ui("Selected"), systemImage: "checkmark.circle.fill")
                             .font(.system(.callout, weight: .semibold)).foregroundStyle(OB.accentText)
                             .labelStyle(.titleAndIcon)
                     }
@@ -204,7 +204,7 @@ struct OBChoiceCard: View {
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
         .obControl(title, hint: [line, footnote].compactMap { $0 }.joined(separator: ". "),
-                   value: selected ? "Selected" : "Not selected")
+                   value: selected ? ui("Selected") : ui("Not selected"))
         .accessibilityAddTraits(selected ? [.isButton, .isSelected] : .isButton)
     }
 }
@@ -234,7 +234,7 @@ struct OBSegments<V: Hashable>: View {
                 }
                 .buttonStyle(.plain)
                 .obControl("\(label): \(o.title)", hint: "Choose \(o.title) for \(label.lowercased())",
-                           value: on ? "Selected" : "Not selected")
+                           value: on ? ui("Selected") : ui("Not selected"))
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
         }
@@ -245,6 +245,7 @@ struct OBSegments<V: Hashable>: View {
 
 /// On/off switch with the word next to it, never colour alone.
 struct OBSwitch: View {
+    @ObservedObject private var interface = InterfaceSettings.shared
     let title: String
     var detail: String?
     @Binding var isOn: Bool
@@ -260,7 +261,7 @@ struct OBSwitch: View {
                     }
                 }
                 Spacer(minLength: 8)
-                Text(isOn ? "On" : "Off").font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
+                Text(isOn ? ui("On") : ui("Off")).font(.system(.callout, weight: .semibold)).foregroundStyle(OB.ink2)
                 ZStack(alignment: isOn ? .trailing : .leading) {
                     Capsule().fill(isOn ? OB.action : OB.line).frame(width: 38, height: 22)
                     Circle().fill(.white).frame(width: 18, height: 18).padding(2)
@@ -271,16 +272,17 @@ struct OBSwitch: View {
         }
         .buttonStyle(.plain)
         .accessibilityElement(children: .ignore)
-        .obControl(title, hint: hint, value: isOn ? "On" : "Off")
+        .obControl(title, hint: hint, value: isOn ? ui("On") : ui("Off"))
         .accessibilityAddTraits(.isButton)
     }
 }
 
 /// "On" with a check, or "Off" with an empty circle.
 struct OBStatusTag: View {
+    @ObservedObject private var interface = InterfaceSettings.shared
     let on: Bool
-    var onText = "On"
-    var offText = "Off"
+    var onText = ui("On")
+    var offText = ui("Off")
     var body: some View {
         HStack(spacing: 5) {
             Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 13, weight: .semibold))

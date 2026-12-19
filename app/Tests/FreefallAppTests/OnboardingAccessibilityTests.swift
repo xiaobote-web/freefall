@@ -60,6 +60,11 @@ func onboardingState() -> AppState {
 @MainActor
 func spoken(_ step: OnboardingStep, _ state: AppState) async -> [OBAccessibilityLog.Entry] {
     try? await Task.sleep(nanoseconds: 2_000_000)
+    // These fixtures assert the original English wording. Keep the override
+    // synchronous on the main actor, limited to this render.
+    let previous = InterfaceSettings.shared.language
+    InterfaceSettings.shared.language = .english
+    defer { InterfaceSettings.shared.language = previous }
     _ = NSApplication.shared
     OBAccessibilityLog.entries = []
     OBAccessibilityLog.recording = true

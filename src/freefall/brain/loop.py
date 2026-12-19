@@ -462,6 +462,7 @@ class Brain:
         self.private_hints: list[str] = []
         self.timings: list[ActionTiming] = []
         self.extra_images: list[Frame] = []
+        self._zoom_region: tuple[Frame, tuple[int, int, int, int]] | None = None
         self.interrupted = asyncio.Event()
         # A terminal confirmation is open, and when the last one opened and
         # closed (time.monotonic): see ANSWER_KEY and _answers_prompt.
@@ -1582,12 +1583,47 @@ class Brain:
             ok = self.tasks.done(cmd.args["id"])
             self.feedback.append(f"task #{cmd.args['id']} {'done' if ok else 'not found'}")
 
-    def _inspect(self, cmd: Command, frame: Frame) -> None:
-        """Crop the region from the newest frame for the next turn, plus AX info."""
+    def _zoom_image(self, frame: Frame, box: tuple[int, int, int, int]) -> Frame:
         from io import BytesIO
 
         from PIL import Image
 
+        with Image.open(BytesIO(frame.jpeg)) as img:
+            if img.size != (frame.width, frame.height):
+                raise ValueError("frame size changed")
+            crop = img.crop(box)
+        scale = min(4.0, 640 / max(crop.width, crop.height, 1))
+        if scale > 1:
+            crop = crop.resize((int(crop.width * scale), int(crop.height * scale)))
+        buf = BytesIO()
+        crop.convert("RGB").save(buf, "JPEG", quality=90)
+        bounds = box
+        if self.space == NORM1000:
+            bounds = tuple(round(n * 1000 / side) for n, side in zip(box, (frame.width, frame.height) * 2))
+        return Frame(buf.getvalue(), crop.width, crop.height, frame.t, label=f"inspect {bounds}")
+
+    def _current_zoom(self, frame: Frame) -> tuple[int, int, int, int] | None:
+        region, self._zoom_region = self._zoom_region, None
+        if not region or len(self.extra_images) != 1:
+            return None
+        old, box = region
+        if (old.width, old.height, old.display, old.meta.get("display")) == (
+            frame.width, frame.height, frame.display, frame.meta.get("display")
+        ):
+            try:
+                # Scroll or hover may have changed the row since inspect.
+                # Only show the frame the gate will assess.
+                if old.jpeg != frame.jpeg:
+                    self.extra_images[0] = self._zoom_image(frame, box)
+                return box
+            except Exception:
+                pass
+        self.extra_images.clear()
+        self.feedback.append("View changed. Find the target again on the current screenshot.")
+        return None
+
+    def _inspect(self, cmd: Command, frame: Frame) -> None:
+        """Crop the region from the newest frame for the next turn, plus AX info."""
         a = cmd.args
         left, top = max(0, a["x"]), max(0, a["y"])
         right, bottom = min(frame.width, a["x"] + a["w"]), min(frame.height, a["y"] + a["h"])
@@ -1596,16 +1632,10 @@ class Brain:
             return
         box = (left, top, right, bottom)
         try:
-            img = Image.open(BytesIO(frame.jpeg))
-            crop = img.crop(box)
-            scale = min(4.0, 640 / max(crop.width, crop.height, 1))
-            if scale > 1:
-                crop = crop.resize((int(crop.width * scale), int(crop.height * scale)))
-            buf = BytesIO()
-            crop.convert("RGB").save(buf, "JPEG", quality=80)
-            self.extra_images.append(
-                Frame(jpeg=buf.getvalue(), width=crop.width, height=crop.height, t=frame.t, label=f"inspect {box}")
-            )
+            self.extra_images.append(self._zoom_image(frame, box))
+            if self.space == NORM1000 and self.cfg.app_client and not self.cfg.guide:
+                if resolve_platform(self.cfg.platform) == "macos":
+                    self._zoom_region = (frame, box)
         except Exception as exc:
             self.feedback.append(f"inspect failed: {exc}")
             return
@@ -1696,15 +1726,23 @@ class Brain:
                 and t.extra.get("app_frame_seq", 1 << 30) <= frame.seq
             ):
                 t.feedback_t = request_t
+        zoom_box = self._current_zoom(frame)
         if self.extra_images:
             # The number of full screenshots is only known on this turn.
             zooms = ". ".join(
                 f"Image {i} shows {crop.label}" for i, crop in enumerate(self.extra_images, len(frames) + 1)
             )
+            units = "full-screen 0-1000 grid" if self.space == NORM1000 else "pixel"
             self.feedback.append(
                 f"Use image {len(frames)} for screen coordinates. "
-                f"Zooms from the previous turn use pixel bounds (left, top, right, bottom). {zooms}."
+                f"Zooms use {units} bounds (left, top, right, bottom). {zooms}."
             )
+            if zoom_box:
+                self.feedback.append(
+                    "For a single left click inside the last image use zoomclick X Y alone. "
+                    "Its local grid runs from 0 0 to 1000 1000 across that zoom only. "
+                    "Ordinary click always uses the full screenshot. Verify the result before typing or retrying."
+                )
         cursor_px = self._cursor_px(frame)
         a = self.tasks.get(self.note_task_id) if self.note_task_id is not None else self.tasks.active()
         parts = dict(
@@ -1761,7 +1799,9 @@ class Brain:
             elements=len(table) if table else 0,
         )
 
-        parser = LineParser(width=frame.width, height=frame.height, space=self.space, elements=table if table else None)
+        parser = LineParser(
+            width=frame.width, height=frame.height, space=self.space, elements=table or None, zoom_box=zoom_box
+        )
         queue: asyncio.Queue = asyncio.Queue()
         n_cmds = 0
         watchers: list[asyncio.Task] = []

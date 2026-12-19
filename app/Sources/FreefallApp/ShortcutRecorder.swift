@@ -1,3 +1,4 @@
+import FreefallClient
 import AppKit
 import FreefallCore
 import SwiftUI
@@ -6,6 +7,7 @@ import SwiftUI
 /// Esc cancels. A shortcut macOS already uses is refused with the reason;
 /// a soft conflict (input source switching) is kept with a warning.
 struct ShortcutRecorder: View {
+    @ObservedObject private var interface = InterfaceSettings.shared
     var current: Shortcut?
     /// The other Freefall shortcuts: a new one must differ from each.
     var others: [Shortcut?]
@@ -19,10 +21,10 @@ struct ShortcutRecorder: View {
     var body: some View {
         VStack(alignment: .trailing, spacing: 4) {
             HStack(spacing: 6) {
-                Keycap(text: recording ? "Press keys" : current?.display ?? "None")
-                Button(recording ? "Cancel" : "Change") { recording ? stop() : start() }
+                Keycap(text: recording ? ui("Press keys") : current?.display ?? ui("None"))
+                Button(recording ? ui("Cancel") : ui("Change")) { recording ? stop() : start() }
                 if clearable, current != nil, !recording {
-                    Button("Remove") {
+                    Button(ui("Remove")) {
                         problem = nil
                         onSet(nil)
                     }

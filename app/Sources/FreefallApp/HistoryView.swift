@@ -4,12 +4,16 @@ import SwiftUI
 /// History: tasks by day, each action with its six clocks
 /// (See, Send, Think, Act, App, Check). 780 x 520.
 struct HistoryView: View {
+    @ObservedObject private var interface = InterfaceSettings.shared
     @ObservedObject var state: AppState
     @ViewState var selection: String?
     @ViewState var query = ""
 
+    @ObservedObject private var archive = ConversationArchive.shared
+    var allTasks: [TaskRecord] { ArchiveFiles.join(state.tasks, archive.records) }
+
     var filtered: [TaskRecord] {
-        Self.filter(state.tasks, matching: query)
+        Self.filter(allTasks, matching: query)
     }
 
     private static func searchTerm(_ query: String) -> String {
@@ -18,7 +22,10 @@ struct HistoryView: View {
 
     static func filter(_ tasks: [TaskRecord], matching query: String) -> [TaskRecord] {
         let term = searchTerm(query)
-        return term.isEmpty ? tasks : tasks.filter { $0.title.localizedCaseInsensitiveContains(term) }
+        return term.isEmpty ? tasks : tasks.filter { task in
+            task.title.localizedCaseInsensitiveContains(term) ||
+                task.conversationReplies.contains { $0.localizedCaseInsensitiveContains(term) }
+        }
     }
 
     var groups: [(String, [TaskRecord])] {
@@ -27,7 +34,7 @@ struct HistoryView: View {
         for t in filtered {
             if cal.isDateInToday(t.started) { today.append(t) } else if cal.isDateInYesterday(t.started) { yesterday.append(t) } else { earlier.append(t) }
         }
-        return [("Today", today), ("Yesterday", yesterday), ("Earlier", earlier)].filter { !$0.1.isEmpty }
+        return [(ui("Today"), today), (ui("Yesterday"), yesterday), (ui("Earlier"), earlier)].filter { !$0.1.isEmpty }
     }
 
     static func detailTask(from tasks: [TaskRecord], matching query: String, selection: String?) -> TaskRecord? {
@@ -44,19 +51,20 @@ struct HistoryView: View {
                     }
                 }
             }
-            .searchable(text: $query, placement: .sidebar, prompt: "Search tasks")
+            .searchable(text: $query, placement: .sidebar, prompt: Text(ui("Search tasks")))
             .navigationSplitViewColumnWidth(230)
         } detail: {
-            if let t = Self.detailTask(from: state.tasks, matching: query, selection: selection) {
+            if let t = Self.detailTask(from: allTasks, matching: query, selection: selection) {
                 detail(t)
             } else {
-                Text(Self.searchTerm(query).isEmpty ? "No tasks yet" : "No tasks match your search").font(T.body).foregroundStyle(P.ink2)
+                Text(Self.searchTerm(query).isEmpty ? ui("No tasks yet") : ui("No tasks match your search")).font(T.body).foregroundStyle(P.ink2)
             }
         }
         .tint(P.canopy)
         .frame(width: 780, height: 520)
         .onAppear {
-            if selection == nil { selection = Self.detailTask(from: state.tasks, matching: query, selection: nil)?.id }
+            archive.refresh(state.tasks)
+            if selection == nil { selection = Self.detailTask(from: allTasks, matching: query, selection: nil)?.id }
         }
     }
 
@@ -88,7 +96,10 @@ struct HistoryView: View {
                         .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                         .background(RoundedRectangle(cornerRadius: Theme.Radius.card).fill(P.surfaceSunken))
                 }
-                legend
+                ForEach(Array(t.conversationReplies.enumerated()), id: \.offset) { item in
+                    Text(verbatim: item.element).font(T.body).foregroundStyle(P.ink).textSelection(.enabled)
+                }
+                if !t.steps.isEmpty { legend }
                 VStack(spacing: 0) {
                     ForEach(Array(t.steps.enumerated()), id: \.1.id) { i, s in
                         actionRow(i + 1, s, scale: scale)
@@ -96,11 +107,11 @@ struct HistoryView: View {
                     }
                 }
                 HStack(spacing: 8) {
-                    Button("Replay in Dry-run") {
+                    Button(ui("Replay in Dry-run")) {
                         state.mode = .dryRun
                         state.ask(t.title, replay: true)  // never remembered: the title may be model text
                     }.buttonStyle(SecondaryButton())
-                    Button("Copy log") {
+                    Button(ui("Copy log")) {
                         let log = t.steps.map { "\($0.line)\t\(String(format: "%.2f s", $0.totalMs / 1000))" }.joined(separator: "\n")
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(log, forType: .string)
@@ -115,7 +126,7 @@ struct HistoryView: View {
 
     func meta(_ t: TaskRecord, waited: Double) -> String {
         let cal = Calendar.current
-        let day = cal.isDateInToday(t.started) ? "Today" : cal.isDateInYesterday(t.started) ? "Yesterday"
+        let day = cal.isDateInToday(t.started) ? ui("Today") : cal.isDateInYesterday(t.started) ? ui("Yesterday")
             : t.started.formatted(.dateTime.day().month(.abbreviated))
         var s = "\(day) \(t.started.formatted(date: .omitted, time: .shortened)) · \(t.mode.capitalized) · \(t.steps.count) actions · \(String(format: "%.1f s", t.duration))"
         if waited > 0 { s += String(format: ", %.1f s of it waiting for you", waited / 1000) }
@@ -130,12 +141,12 @@ struct HistoryView: View {
             ForEach(0..<6) { i in
                 HStack(spacing: 4) {
                     RoundedRectangle(cornerRadius: 2).fill(Self.clockColors[i]).frame(width: 8, height: 8)
-                    Text(Self.clockNames[i]).font(T.caption).foregroundStyle(P.ink2)
+                    Text(ui(Self.clockNames[i])).font(T.caption).foregroundStyle(P.ink2)
                 }
             }
             HStack(spacing: 4) {
                 Hatch().frame(width: 8, height: 8).clipShape(RoundedRectangle(cornerRadius: 2))
-                Text("Waited for you").font(T.caption).foregroundStyle(P.ink2)
+                Text(ui("Waited for you")).font(T.caption).foregroundStyle(P.ink2)
             }
         }
         .accessibilityHidden(true)

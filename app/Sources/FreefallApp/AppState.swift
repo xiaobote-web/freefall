@@ -33,6 +33,7 @@ struct TaskRecord: Identifiable, Codable, Equatable {
     var mode: String
     var notes: [String] = []
     var steps: [Step] = []
+    var replies: [String]? = nil
     var duration: Double { (ended ?? Date()).timeIntervalSince(started) }
     var landed: Bool { state == "done" }
 }
@@ -669,7 +670,7 @@ final class AppState: ObservableObject {
         let accounts = self.keyAccountsForBrain
         let read = self.brainKeys
         self.brain.ensure(brainURL: url, providerSpec: self.providerSpec, arguments: self.brainArguments,
-                          keys: { read(accounts) }, done: done)
+                          keys: { BrainLaunch.withoutMisplacedKeys(read(accounts), provider: self.provider) }, done: done)
     }
 
     /// No session can open (the brain did not start, for example after a
@@ -1114,6 +1115,9 @@ final class AppState: ObservableObject {
     func showAnswer(_ text: String) {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty, forcedMode == nil else { return }  // the first-run dry run shows its own result
+        if let index = TaskBook.activeIndex(session: brainSession, in: tasks), tasks[index].replies?.last != t {
+            tasks[index].replies = (tasks[index].replies ?? []) + [t]
+        }
         answer = t
         answerNote = nil
         answerIsProblem = false
@@ -1228,6 +1232,10 @@ final class AppState: ObservableObject {
             remember(task: t.title)
         }
         HistoryStore.save(tasks, session: brainSession)
+        if (t.state == "done" || t.state == "stopped") && HistoryStore.enabled && defaults === UserDefaults.standard {
+            ConversationArchive.shared.refresh(tasks)
+            LocalLearning.shared.train(tasks)
+        }
         demoProgress(t)
     }
 

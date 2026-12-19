@@ -86,19 +86,28 @@ def stale(cmd, frame, latest, now):
     if cmd.verb in READS_ITS_FRAME:
         return False  # posts no input; its zoom comes from the turn's own frame (public #938)
     point = target(cmd, frame)
-    if not point or latest is frame or now - frame.t <= 1.5:
+    if not point or latest is frame:
         return False
+    if latest is None or frame.display != latest.display:
+        return True
     if (frame.width, frame.height, frame.meta.get("display")) != (
         latest.width,
         latest.height,
         latest.meta.get("display"),
     ):
         return True
+    # Geometry must always match. Check the target patch for zoomed
+    # clicks even in the usual short latency grace period.
+    zoomed = cmd.as_written.startswith("zoomclick ")
+    if now - frame.t <= 1.5 and not zoomed:
+        return False
     if frame.jpeg == latest.jpeg:
         return False
     x, y = point["x"], point["y"]
     u, v = cmd.args.get("x2", x), cmd.args.get("y2", y)
-    box = (min(x, u) - 8, min(y, v) - 8, max(x, u) + 9, max(y, v) + 9)
+    # Adjacent rows may have identical icons. Include nearby label pixels.
+    pad = 96 if zoomed else 8
+    box = (min(x, u) - pad, min(y, v) - 8, max(x, u) + pad + 1, max(y, v) + 9)
 
     def pixels(f):
         with Image.open(BytesIO(f.jpeg)) as im:

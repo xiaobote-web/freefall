@@ -79,6 +79,21 @@ public enum BrainLaunch {
         return out
     }
 
+    /// Keys as the brain should get them, without a key saved in the wrong
+    /// company's slot: when the planner is not OpenAI and the OpenAI slot holds
+    /// the very same string as the DeepSeek key, it is a DeepSeek key pasted
+    /// into the OpenAI field. Leaving it out keeps it from being sent to
+    /// OpenAI; push to talk then falls back to DeepSeek ASR as it does with no
+    /// OpenAI key, and the safety checker to its offline rules.
+    public static func withoutMisplacedKeys(_ keys: [String: String], provider name: String) -> [String: String] {
+        var out = keys
+        if Self.provider(named: name).vendor != "openai", let deepseek = out["DEEPSEEK_API_KEY"],
+           out["OPENAI_API_KEY"] == deepseek {
+            out.removeValue(forKey: "OPENAI_API_KEY")
+        }
+        return out
+    }
+
     /// A model API key the app's own environment may carry (exported in a
     /// shell the app was opened from, or set with launchctl): any `*_API_KEY`
     /// and every Keychain account name, in any case (public #1220).
